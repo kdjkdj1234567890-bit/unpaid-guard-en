@@ -508,7 +508,9 @@
 
   var SAMPLES = {
     1: { amount: 4000, paid: 2000, dueDate: 'D-90', contract: 'written', counterparty: 'company', evidence: 'file', clarity: 'yes', rate: 5 },
-    2: { amount: 4000, paid: 0, dueDate: 'D-90', contract: 'verbal', counterparty: 'sole', evidence: 'chat', clarity: 'no', rate: '' }
+    2: { amount: 4000, paid: 0, dueDate: 'D-90', contract: 'verbal', counterparty: 'sole', evidence: 'chat', clarity: 'no', rate: '' },
+    3: { amount: 800, paid: 0, dueDate: 'D-30', contract: 'verbal', counterparty: 'sole', evidence: 'chat', clarity: 'no', rate: '' },
+    4: { amount: 12000, paid: 9000, dueDate: 'D-400', contract: 'written', counterparty: 'company', evidence: 'commits', clarity: 'yes', rate: 8 }
   };
 
   var PRESETS = {
@@ -623,7 +625,7 @@
       $('fillFromDiagnosis').addEventListener('click', fillDocFromDiagnosis);
     }
 
-    ['ctaPack', 'ctaPackTop', 'buyPack', 'buyPack2', 'buyPack3', 'unlockDemo', 'docPackBtn'].forEach(function (id) {
+    ['ctaPack', 'ctaPackTop', 'buyPack', 'buyPack2', 'buyPack3', 'unlockDemo', 'docPackBtn', 'ctaPackExample'].forEach(function (id) {
       var el = $(id);
       if (el) el.addEventListener('click', function () { orderPack(orderContext()); });
     });

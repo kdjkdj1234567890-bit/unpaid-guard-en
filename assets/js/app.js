@@ -33,20 +33,23 @@
 
   var COUNTERPARTY = {
     company:  { score: 15, label: 'Company' },
-    sole:     { score: 12, label: 'Sole trader / small business' },
+    sole:     { score: 12, label: 'Sole trader / sole proprietor' },
     person:   { score: 7,  label: 'Individual (not a business)' },
     unknown:  { score: 5,  label: 'Unknown / not verified' }
   };
 
+  /* Strict date parsing: only real YYYY-MM-DD dates. Anything else is null,
+   * so a bad or missing date can never silently become a valid one. */
   function toDate(v) {
     if (v instanceof Date) return new Date(v.getFullYear(), v.getMonth(), v.getDate());
     if (typeof v === 'string') {
       var s = v.trim();
       if (!s) return null;
-      var p = s.split(/[-.\/]/);
-      if (p.length === 3) return new Date(+p[0], +p[1] - 1, +p[2]);
-      var d = new Date(s);
-      return isNaN(d) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      if (!m) return null;
+      var d = new Date(+m[1], +m[2] - 1, +m[3]);
+      if (d.getFullYear() !== +m[1] || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) return null;
+      return d;
     }
     return null;
   }
@@ -77,11 +80,15 @@
     return x.getFullYear() + '-' + p(x.getMonth() + 1) + '-' + p(x.getDate());
   }
 
+  /* Strict money parsing: commas and spaces are stripped, anything else that
+   * is not a plain decimal number fails to 0 instead of silently mangling
+   * (old code turned "1e6" into 16 and "-500" into 500). Capped at $10M. */
   function parseMoney(v) {
-    if (typeof v === 'number') return Math.max(0, v);
-    var s = String(v == null ? '' : v).replace(/[^0-9.]/g, '');
+    if (typeof v === 'number') return isNaN(v) ? 0 : Math.max(0, Math.min(v, 10000000));
+    var s = String(v == null ? '' : v).replace(/[,\s]/g, '');
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) return 0;
     var n = parseFloat(s);
-    return isNaN(n) ? 0 : Math.max(0, n);
+    return isNaN(n) ? 0 : Math.max(0, Math.min(n, 10000000));
   }
 
   function fmtUSD(n, decimals) {
@@ -99,6 +106,7 @@
   }
 
   function delayScore(days) {
+    if (days == null) return 0;
     if (days <= 30) return 15;
     if (days <= 90) return 13;
     if (days <= 180) return 10;
@@ -115,7 +123,9 @@
     return { key: 'very-low', label: 'Very low', tone: 'bad' };
   }
 
-  function verdictOf(score, delayDays) {
+  function verdictOf(score, delayDays, principal) {
+    if (principal != null && principal <= 0) return 'The numbers show nothing unpaid — check the amounts you entered.';
+    if (delayDays == null) return 'Enter the payment due date to complete the diagnosis — the score above is partial without it.';
     if (delayDays === 0) return 'The payment date has not passed yet. Send the demand letter the day after the due date — that is when it has the most effect.';
     if (score >= 80) return 'Send the demand letter now. Your evidence is solid.';
     if (score >= 65) return 'Start with the demand letter. A little more evidence would make it stronger.';
@@ -135,8 +145,9 @@
     var clarityScore = input.clarity === 'yes' ? 15 : 4;
 
     var due = toDate(input.dueDate);
-    var delayDays = due ? daysBetween(due, today) : 0;
-    if (delayDays < 0) delayDays = 0;
+    /* No due date means the delay is unknown — it must not score as
+     * "0 days overdue" (the old code gave that the maximum delay points). */
+    var delayDays = due ? Math.max(0, daysBetween(due, today)) : null;
 
     var agreedRate = Math.max(0, Math.min(30, parseFloat(input.rate) || 0)) / 100;
     var interestNow = interest(principal, agreedRate, delayDays);
@@ -148,13 +159,19 @@
     var score = contract.score + evidence.score + counterparty.score + clarityScore + delayScore(delayDays);
     score = Math.max(0, Math.min(100, score));
     var level = band(score);
+    /* No unpaid balance means there is nothing to recover — the score must
+     * never read "High" for a $0 claim. */
+    if (principal <= 0) {
+      score = Math.min(score, 49);
+      level = band(score);
+    }
 
     var reasons = [
       { key: 'contract', label: 'Contract form', value: contract.score, max: 30, note: contract.label },
       { key: 'evidence', label: 'Delivery evidence', value: evidence.score, max: 25, note: evidence.label },
       { key: 'counterparty', label: 'Client', value: counterparty.score, max: 15, note: counterparty.label },
       { key: 'clarity', label: 'Amount and date in writing', value: clarityScore, max: 15, note: clarityScore === 15 ? 'In writing' : 'Verbal only' },
-      { key: 'delay', label: 'Overdue period', value: delayScore(delayDays), max: 15, note: delayDays + ' days overdue' }
+      { key: 'delay', label: 'Overdue period', value: delayScore(delayDays), max: 15, note: delayDays == null ? 'No due date entered' : delayDays + ' days overdue' }
     ];
 
     var flags = [];
@@ -162,7 +179,9 @@
     if (evidence.score <= 12) flags.push({ tone: 'warn', text: 'Weak delivery proof — gather commit logs, live links or delivery emails.' });
     if (clarityScore < 15) flags.push({ tone: 'warn', text: 'Amount and due date are hard to pin down.' });
     if (counterparty.score <= 5) flags.push({ tone: 'warn', text: 'Client name and address not verified — the letter may not reach them.' });
+    if (delayDays == null) flags.push({ tone: 'warn', text: 'No due date entered — the score is incomplete without it.' });
     if (delayDays === 0) flags.push({ tone: 'info', text: 'The payment date has not passed yet.' });
+    if (principal <= 0) flags.push({ tone: 'info', text: 'Nothing is unpaid in the numbers entered — there is no balance to collect.' });
     if (delayDays > 365) flags.push({ tone: 'bad', text: 'Over a year overdue — time limits for claims vary by jurisdiction. Check your local deadline.' });
 
     var tips = [];
@@ -181,7 +200,7 @@
       rate: agreedRate, rateLabel: rateLabel,
       interest: interestNow, claim: claim,
       score: score, level: level,
-      verdict: verdictOf(score, delayDays),
+      verdict: verdictOf(score, delayDays, principal),
       reasons: reasons, flags: flags, tips: tips,
       contract: contract, evidence: evidence, counterparty: counterparty,
       clarity: clarityScore
@@ -191,16 +210,27 @@
   /* ── Generic next-steps timeline ── */
   function timeline(result, today) {
     var base = toDate(today || new Date());
+    /* The letter goes out the day after the due date. If the due date is
+     * still ahead, the whole timeline shifts to it instead of "tomorrow". */
+    var sendDate = addDays(base, 1);
+    var sendBody = 'State the balance of ' + fmtUSD(result.principal) + ' and give a 7-day payment deadline. Keep proof of sending.';
+    if (result.delayDays == null) {
+      sendDate = base;
+      sendBody = 'Enter the payment due date first — the letter is most effective the day after the due date.';
+    } else if (result.delayDays === 0 && result.dueDate && toDate(result.dueDate) > base) {
+      sendDate = addDays(result.dueDate, 1);
+      sendBody = 'The due date has not passed yet. Send the letter the day after it, stating the balance of ' + fmtUSD(result.principal) + ' and giving a 7-day payment deadline. Keep proof of sending.';
+    }
     return [
       { when: fmtDateLong(base), title: 'Organize your evidence',
         body: 'Put the contract, chat logs, emails, delivery proof and payment records in time order, in one file. This file is the basis for everything that follows.' },
-      { when: fmtDateLong(addDays(base, 1)), title: 'Send the demand letter',
-        body: 'State the balance of ' + fmtUSD(result.principal) + ' and give a 7-day payment deadline. Keep proof of sending.' },
-      { when: fmtDateLong(addDays(base, 8)), title: 'Deadline reached',
+      { when: fmtDateLong(sendDate), title: 'Send the demand letter',
+        body: sendBody },
+      { when: fmtDateLong(addDays(sendDate, 7)), title: 'Deadline reached',
         body: 'If nothing arrived, send a firm written follow-up and restate the deadline. Do not agree to a new vague date — ask for a payment plan with dates and amounts in writing.' },
-      { when: fmtDateLong(addDays(base, 15)), title: 'Consider the next step',
-        body: 'Options to weigh: filing in small claims court, a collection service, or local legal advice. Rules, costs and limits differ by jurisdiction.' },
-      { when: fmtDateLong(addDays(base, 30)), title: 'Review and decide',
+      { when: fmtDateLong(addDays(sendDate, 14)), title: 'Consider the next step',
+        body: 'Options to weigh: filing a low-value claim, a collection service, or local legal advice. Rules, costs and limits differ by jurisdiction.' },
+      { when: fmtDateLong(addDays(sendDate, 29)), title: 'Review and decide',
         body: 'If it is still unpaid, weigh the claim size against the cost of the next step. A filed claim also creates a record the other side has to answer.' }
     ];
   }
@@ -232,12 +262,12 @@
       ' due' + (d.dueDate ? ' on ' + fmtDateLong(d.dueDate) : '') + '.');
     if (d.rate > 0 && d.interest > 0) {
       lines.push('');
-      lines.push('Late interest at the agreed rate of ' + (d.rate * 100) +
-        '% per year has accrued to ' + fmtUSD(d.interest) + ' as of ' +
+      lines.push('Late interest at the rate of ' + (d.rate * 100) +
+        '% per year agreed in writing has accrued to ' + fmtUSD(d.interest) + ' as of ' +
         fmtDateLong(d.letterDate || new Date()) + ', bringing the total due to ' + fmtUSD(d.claim) + '.');
     }
     lines.push('');
-    lines.push('Please pay the balance of ' + fmtUSD(d.claim) + ' within 7 days of receiving this letter' +
+    lines.push('Please pay the balance of ' + fmtUSD(d.claim) + ' within 7 days of the date of this letter' +
       (d.bankAccount ? ', using these payment details: ' + d.bankAccount : '') + '.');
     lines.push('');
     lines.push('If I do not receive payment by ' + fmtDateLong(addDays(d.letterDate || new Date(), 7)) +
@@ -255,11 +285,18 @@
     return lines.join('\n');
   }
 
-  /* Mask personal fields in the free preview */
+  /* Mask personal fields in the free preview. Word boundaries only, longest
+   * secret first — a short name must never eat part of another word. */
+  function escapeRegExp(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
   function maskLetter(text, secrets) {
     var out = text;
-    (secrets || []).forEach(function (s) {
-      if (s && s.length > 1) out = out.split(s).join('\u2022\u2022\u2022\u2022\u2022\u2022');
+    var list = (secrets || []).filter(function (s) { return s && s.length > 1; });
+    list.sort(function (a, b) { return b.length - a.length; });
+    list.forEach(function (s) {
+      var re = new RegExp('\\b' + escapeRegExp(s) + '\\b', 'g');
+      out = out.replace(re, '\u2022\u2022\u2022\u2022\u2022\u2022');
     });
     return out;
   }
@@ -273,14 +310,14 @@
 
   function encodeInput(input) {
     return [
-      'a=' + (input.amount || 0),
-      'p=' + (input.paid || 0),
-      'd=' + (input.dueDate || ''),
-      'c=' + (CODES.contract[input.contract] || 'c'),
-      'o=' + (CODES.counterparty[input.counterparty] || 's'),
-      'e=' + (CODES.evidence[input.evidence] || 'f'),
+      'a=' + encodeURIComponent(parseMoney(input.amount)),
+      'p=' + encodeURIComponent(parseMoney(input.paid)),
+      'd=' + encodeURIComponent(input.dueDate || ''),
+      'c=' + encodeURIComponent(CODES.contract[input.contract] || 'c'),
+      'o=' + encodeURIComponent(CODES.counterparty[input.counterparty] || 's'),
+      'e=' + encodeURIComponent(CODES.evidence[input.evidence] || 'f'),
       'k=' + (input.clarity === 'yes' ? '1' : '0'),
-      'r=' + (input.rate || 0)
+      'r=' + encodeURIComponent(parseMoney(input.rate) || 0)
     ].join('&');
   }
 
@@ -288,24 +325,30 @@
     var q = String(hash || '').replace(/^#/, '');
     if (!q) return null;
     var map = {};
-    q.split('&').forEach(function (kv) {
-      var i = kv.indexOf('=');
-      if (i > 0) map[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1));
-    });
+    try {
+      q.split('&').forEach(function (kv) {
+        var i = kv.indexOf('=');
+        if (i > 0) map[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1));
+      });
+    } catch (e) { return null; }
     if (!map.a) return null;
     function keyFrom(obj, code) {
       for (var k in obj) if (obj[k] === code) return k;
       return null;
     }
+    var contract = keyFrom(CODES.contract, map.c);
+    var counterparty = keyFrom(CODES.counterparty, map.o);
+    var evidence = keyFrom(CODES.evidence, map.e);
+    if ((map.c && !contract) || (map.o && !counterparty) || (map.e && !evidence)) return null;
     return {
-      amount: parseFloat(map.a) || 0,
-      paid: parseFloat(map.p) || 0,
+      amount: parseMoney(map.a),
+      paid: parseMoney(map.p),
       dueDate: map.d || '',
-      contract: keyFrom(CODES.contract, map.c) || 'chat',
-      counterparty: keyFrom(CODES.counterparty, map.o) || 'sole',
-      evidence: keyFrom(CODES.evidence, map.e) || 'file',
+      contract: contract || 'chat',
+      counterparty: counterparty || 'sole',
+      evidence: evidence || 'file',
       clarity: map.k === '1' ? 'yes' : 'no',
-      rate: parseFloat(map.r) || 0
+      rate: parseMoney(map.r)
     };
   }
 
@@ -339,7 +382,7 @@
   }
 
   function orderPack(context) {
-    if (CONFIG.PAYMENT_URL) {
+    if (CONFIG.PAYMENT_URL && /^https:\/\//.test(CONFIG.PAYMENT_URL)) {
       global.open(CONFIG.PAYMENT_URL, '_blank', 'noopener');
     } else {
       global.location.href = orderMailto(context);
@@ -378,6 +421,19 @@
 
   function runDiagnosis() {
     var input = readDiagnosisForm();
+    var err = $('formError');
+    function fail(msg) {
+      if (err) { err.textContent = msg; err.hidden = false; err.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      $('result').hidden = true;
+      lastResult = null; lastInput = null;
+      return true;
+    }
+    var amount = parseMoney(input.amount);
+    var paid = parseMoney(input.paid);
+    if (!(amount > 0)) return fail('Enter the total contract amount — it must be more than $0.');
+    if (paid > amount) return fail('The amount already received cannot be more than the total contract amount.');
+    if (!input.dueDate) return fail('Enter the payment due date — the diagnosis needs it to score the delay.');
+    if (err) err.hidden = true;
     lastInput = input;
     var r = diagnose(input);
     lastResult = r;
@@ -497,7 +553,7 @@
       bankAccount: $('bankAccount').value.trim(),
       letterDate: new Date(),
       principal: Math.max(0, parseMoney($('docAmount').value) - parseMoney($('docPaid').value)),
-      rate: parseFloat(d.rate) || 0,
+      rate: Math.max(0, Math.min(30, parseFloat(d.rate) || 0)) / 100, /* percent typed in the form -> decimal, same as diagnose() */
       interest: 0,
       claim: 0
     };
@@ -558,7 +614,6 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-case]'), function (btn) {
       btn.addEventListener('click', function () {
         applyPreset(PRESETS[btn.getAttribute('data-case')]);
-        document.getElementById('diagnose').scrollIntoView({ behavior: 'smooth' });
       });
     });
 
@@ -568,7 +623,7 @@
       $('fillFromDiagnosis').addEventListener('click', fillDocFromDiagnosis);
     }
 
-    ['ctaPack', 'buyPack', 'buyPack2', 'buyPack3', 'unlockDemo'].forEach(function (id) {
+    ['ctaPack', 'ctaPackTop', 'buyPack', 'buyPack2', 'buyPack3', 'unlockDemo', 'docPackBtn'].forEach(function (id) {
       var el = $(id);
       if (el) el.addEventListener('click', function () { orderPack(orderContext()); });
     });

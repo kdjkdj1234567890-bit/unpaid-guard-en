@@ -1,2 +1,3 @@
 User-agent: *
 Allow: /
+Sitemap: https://kdjkdj1234567890-bit.github.io/unpaid-guard-en/sitemap.xml

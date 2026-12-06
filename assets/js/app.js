@@ -8,7 +8,7 @@
 
   /* ── Config: change the price here and every price on the page follows ── */
   var CONFIG = {
-    PRICE_USD: 24,                 /* one-time price, proposal — not yet confirmed */
+    PRICE_USD: 19,                 /* one-time price, confirmed 2026-12-06 */
     CURRENCY: 'USD',
     PAYMENT_URL: '',               /* Dodo Payments checkout link — placeholder until Dodo signup is done */
     CONTACT_EMAIL: 'ralehdwlsdj1234567890@gmail.com',

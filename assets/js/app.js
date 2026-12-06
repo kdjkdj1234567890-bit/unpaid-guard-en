@@ -642,6 +642,17 @@
       });
     }
 
+    /* Copy the order email — fallback when the mail app does not open */
+    var copyEmailBtn = $('copyEmail');
+    if (copyEmailBtn) {
+      copyEmailBtn.addEventListener('click', function () {
+        var done = function () { copyEmailBtn.textContent = 'Email copied'; setTimeout(function () { copyEmailBtn.textContent = 'Copy email address'; }, 2000); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(CONFIG.CONTACT_EMAIL).then(done, function () { prompt('Copy this email address:', CONFIG.CONTACT_EMAIL); });
+        } else { prompt('Copy this email address:', CONFIG.CONTACT_EMAIL); }
+      });
+    }
+
     /* Auto-run from a shared link */
     var shared = decodeInput(location.hash);
     if (shared) {

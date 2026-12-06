@@ -369,7 +369,7 @@
     </div>
 
     <!-- Diagnosis result -->
-    <div class="result" id="result" hidden>
+    <div class="result" id="result" hidden aria-live="polite">
       <div class="result-head">
         <div>
           <p class="eyebrow eyebrow-dark">Your result</p>
@@ -536,7 +536,7 @@
       <div class="card doc-panel">
         <div class="doc-panel-head">
           <h3 id="docPanelTitle">Letter preview</h3>
-          <span class="doc-state" id="docState">Waiting</span>
+          <span class="doc-state" id="docState" aria-live="polite">Waiting</span>
         </div>
         <div class="doc-sheet-wrap">
           <pre class="doc-sheet" id="docPreview">Fill in the fields on the left and press
@@ -846,6 +846,7 @@ This is a general template, not legal advice. Laws, deadlines and procedures dif
       <h3>Order the Demand Letter Pack</h3>
       <p class="muted">Press the button and your email app opens with the order already written. Add your case details if you like, then send.</p>
       <button class="btn btn-primary btn-lg full" type="button" id="buyPack3">Order by email — <span data-price>$24</span></button>
+      <button class="btn btn-outline btn-lg full" type="button" id="copyEmail" style="margin-top:10px">Copy email address</button>
       <p class="legal-note">You will receive the payment link by reply. The download is delivered by email after payment. Refunds follow the <a href="refund.html">Refund Policy</a>.</p>
     </div>
   </div>
